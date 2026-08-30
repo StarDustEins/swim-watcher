@@ -1,0 +1,12 @@
+# Pool-tuned ByteTrack config for weak/jittery swimmer detections.
+# vs ultralytics defaults: longer buffer (swimmers stay occluded by splash for
+# seconds at 10fps detector rate -> fewer id fragments, VLM verdicts land),
+# higher new-track bar (weak 0.1-0.35 detections may extend EXISTING tracks
+# but no longer spawn fresh noisy tracks).
+tracker_type: bytetrack
+track_high_thresh: 0.3
+track_low_thresh: 0.1
+new_track_thresh: 0.35
+track_buffer: 60
+match_thresh: 0.8
+fuse_score: True

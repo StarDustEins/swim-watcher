@@ -1,0 +1,14 @@
+# deps / venvs
+.venv/
+node_modules/
+# build output
+.next/
+__pycache__/
+# runtime data & secrets
+.env
+data/
+uploads/*
+!uploads/.gitkeep
+# large demo footage (public Wikimedia sources, see assets/README.md)
+assets/videos/*.webm
+.DS_Store

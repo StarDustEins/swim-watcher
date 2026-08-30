@@ -1,0 +1,17 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "aiortc>=1.15.0",
+    "fastapi>=0.141.1",
+    "httpx>=0.28.1",
+    "lap>=0.5.13",
+    "numpy>=2.5.2",
+    "opencv-python>=5.0.0.93",
+    "pydantic-settings>=2.15.0",
+    "python-multipart>=0.0.32",
+    "ultralytics>=8.4.120",
+    "uvicorn[standard]>=0.52.3",
+]
