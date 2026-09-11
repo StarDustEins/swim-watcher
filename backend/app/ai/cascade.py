@@ -5,11 +5,12 @@ Pipeline per frame (detector_fps, e.g. 10 Hz):
 
 The FSM decides severity from motion geometry and alerts fire IMMEDIATELY on
 escalation (a real drowning cannot wait). In the background, worker threads
-continuously re-label suspicious tracks with VLM crop classification; the
-latest verdict is cached per track (LABEL_TTL_S) and fused into the displayed
-state: the VLM refines semantics (抽筋 vs 挣扎 needs pixels, not motion) and a
-confident "normal" downgrades false positives — red needs two consecutive
-normal votes, orange one. The VLM never escalates beyond the FSM.
+continuously re-check suspicious tracks with VLM crop classification; the
+latest verdict is cached per track (LABEL_TTL_S). The VLM's only job is
+vetoing false positives: a confident "normal" downgrades orange with one
+vote, red with two consecutive votes (safety-first). It never relabels and
+never escalates — the system reports where and what is happening; confirming
+is the lifeguard's job.
 
 Submersion ghosts (lifeguard first-principle: "the kid who was just there is
 gone"): a track that vanishes while its last-seen center is well inside the
@@ -33,7 +34,6 @@ import numpy as np
 from ..config import settings
 from ..events import EventHub
 from ..schemas import (
-    DANGER_SEVERITY,
     AlertEvent,
     Behavior,
     Severity,
@@ -53,7 +53,6 @@ TRACK_TTL_S = 4.0  # drop tracks not seen for this long; must exceed a VLM
 LABEL_TTL_S = 15.0  # a VLM label stays authoritative this long; must comfortably
                     # exceed the observed VLM round-trip (~8s on the local 27B)
                     # or the confirmation layer never gets to apply its verdicts
-LABEL_MIN_CONF = 0.55
 RED_COOLDOWN_S = 30.0  # red re-alerts are rate-limited; orange uses alert_cooldown
 RED_RECHECK_S = 1.0  # active red tracks are re-labeled fast so FPs self-clear
 VLM_WORKERS = 4  # parallel confirm calls (vLLM batches them)
@@ -298,7 +297,7 @@ class CascadeAnalyzer:
                 self._last_publish = now
                 self._hub.publish_detections([self._state_of(tr, now) for tr in self._tracks.values()])
 
-    # -- effective behavior (FSM + VLM label cache fusion) ----------------------
+    # -- effective behavior (FSM + VLM false-positive veto) ---------------------
     def _effective(self, tr: _Track, now: float) -> tuple[Behavior, Severity, float, str]:
         if tr.ghost_since is not None:
             # no fresh observations: report the FACT (where + how long gone),
@@ -313,21 +312,13 @@ class CascadeAnalyzer:
         fsm_state = tr.fsm.state
         behavior, severity = FSM_BEHAVIOR[fsm_state]
         conf, reason = 0.7, FSM_REASON[fsm_state]
+        # The VLM's only job is vetoing false positives with confident "normal"
+        # verdicts — orange needs one vote, red two (safety-first). It never
+        # relabels and never escalates: the lifeguard confirms, not the model.
         label_fresh = tr.label is not None and now - tr.label_ts < LABEL_TTL_S
         if label_fresh and tr.label is not None:
             lb, lconf, lreason = tr.label
-            if lb != Behavior.NORMAL and lconf >= LABEL_MIN_CONF:
-                # VLM refines semantics (label + reason) but NEVER escalates beyond
-                # the FSM's geometric suspicion level; downgrading a red FSM state
-                # requires higher confidence (safety-first).
-                lsev = DANGER_SEVERITY.get(lb, Severity.NONE)
-                behavior, conf, reason = lb, lconf, lreason
-                if SEVERITY_RANK[lsev] < SEVERITY_RANK[severity]:
-                    if SEVERITY_RANK[severity] < SEVERITY_RANK[Severity.RED] or lconf >= 0.7:
-                        severity = lsev
-            elif lb == Behavior.NORMAL and lconf >= 0.7:
-                # confident "normal" cancels orange immediately; red needs TWO
-                # consecutive normal votes (single-pass protection, safety-first)
+            if lb == Behavior.NORMAL and lconf >= 0.7:
                 if SEVERITY_RANK[severity] < SEVERITY_RANK[Severity.RED] or tr.normal_votes >= 2:
                     behavior, severity, conf, reason = Behavior.NORMAL, Severity.NONE, lconf, lreason
         return behavior, severity, conf, reason
